@@ -19,6 +19,8 @@ import com.gamalielhu.cuentasvendidas.MainActivity
 import com.gamalielhu.cuentasvendidas.R
 import com.gamalielhu.cuentasvendidas.data.AccountRecord
 import com.gamalielhu.cuentasvendidas.data.Fechas
+import com.gamalielhu.cuentasvendidas.data.Vencimientos
+import com.gamalielhu.cuentasvendidas.data.servicioVisible
 
 object Avisos {
     private const val CANAL = "vencimientos"
@@ -27,7 +29,7 @@ object Avisos {
         val nm = ctx.getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(
             NotificationChannel(CANAL, "Vencimientos", NotificationManager.IMPORTANCE_HIGH).apply {
-                description = "Aviso 1 día antes de que venza una cuenta (cliente o proveedor)"
+                description = "Aviso un día antes y el mismo día en que vence una cuenta (cliente o proveedor)"
             }
         )
     }
@@ -40,18 +42,18 @@ object Avisos {
     @SuppressLint("MissingPermission")
     fun avisar(ctx: Context, r: AccountRecord, proveedor: Boolean, dias: Long) {
         if (!permitido(ctx)) return
-        val cuando = if (dias <= 0) "HOY" else "mañana"
-        val servicio = r.serviceName.ifBlank { "Cuenta" }
+        val cuando = if (dias <= 0) "vence HOY" else "vence mañana"
+        val servicio = r.servicioVisible()
         val fecha = Fechas.formato(if (proveedor) r.supplierExpiryDate else r.clientExpiryDate).orEmpty()
-        val titulo = if (proveedor) "Renovar con proveedor ($cuando): $servicio"
-        else "Vence al cliente ($cuando): $servicio"
+        val titulo = if (proveedor) "$servicio: proveedor $cuando, renovar"
+        else "$servicio: cliente $cuando"
         val texto = buildString {
             if (proveedor) {
                 append("Vence proveedor $fecha · ${r.accountEmailOrUser}")
                 if (r.cardUsed.isNotBlank()) append("\nTarjeta: ${r.cardUsed}")
                 if (r.supplierName.isNotBlank()) append("\nProveedor: ${r.supplierName}")
             } else {
-                append("Avisar a ${r.clientName.ifBlank { "cliente" }} · vence $fecha")
+                append("Avisar a ${r.clientName.ifBlank { r.clientPhone.ifBlank { "cliente" } }} · vence $fecha")
                 append("\nCuenta: ${r.accountEmailOrUser}")
                 if (r.clientPhone.isNotBlank()) append(" · ${r.clientPhone}")
             }
@@ -71,13 +73,13 @@ object Avisos {
             .setPriority(NotificationCompat.PRIORITY_HIGH)
         if (!proveedor && WhatsApp.tieneNumero(r)) {
             val wa = PendingIntent.getActivity(
-                ctx, r.id.toInt(), WhatsApp.intent(r),
+                ctx, r.id.toInt(), WhatsApp.intent(ctx, r),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
-            b.addAction(0, "Avisar por WhatsApp", wa)
+            b.addAction(0, "Enviar WhatsApp", wa)
         }
         try {
-            NotificationManagerCompat.from(ctx).notify((r.id * 2 + if (proveedor) 1 else 0).toInt(), b.build())
+            NotificationManagerCompat.from(ctx).notify((r.id * 4 + (if (proveedor) 1 else 0) + (if (dias <= 0) 2 else 0)).toInt(), b.build())
         } catch (_: SecurityException) {
         }
     }
@@ -96,27 +98,55 @@ object WhatsApp {
 
     fun tieneNumero(r: AccountRecord) = r.clientPhone.count(Char::isDigit) >= 7
 
-    fun mensaje(r: AccountRecord): String {
-        val fecha = Fechas.formato(r.clientExpiryDate)
-        val nombre = r.clientName.substringBefore(' ').ifBlank { "" }
+    /** Mensaje según cuántos días faltan para el vencimiento del cliente (contados el día que se envía). */
+    fun mensaje(r: AccountRecord, hoy: Long = Vencimientos.hoy()): String {
+        val f = r.clientExpiryDate
+        val fecha = Fechas.formato(f)
+        val nombre = r.clientName.substringBefore(' ').trim()
+        val servicio = r.servicioVisible().let { if (it == "Cuenta") "streaming" else it }
+        val correo = r.accountEmailOrUser.trim()
+        val cuenta = "tu cuenta de *$servicio*" + if (correo.isNotEmpty()) " ($correo)" else ""
+        val d = f?.let { it - hoy }
         return buildString {
-            append("Hola")
-            if (nombre.isNotEmpty()) append(" $nombre")
-            append(", tu cuenta de ${r.serviceName.ifBlank { "streaming" }}")
-            if (fecha != null) append(" vence el $fecha") else append(" está por vencer")
-            append(". ¿Deseas renovarla?")
+            append(if (nombre.isNotEmpty()) "Hola $nombre, " else "Hola, ")
+            when {
+                d == null -> append("$cuenta está por vencer. Se cortará el acceso a ese correo si no renuevas.")
+                d < 0 -> append("$cuenta venció el $fecha. El acceso a ese correo se cortará si no renuevas.")
+                d == 0L -> append("$cuenta *venció hoy* ($fecha). El acceso a ese correo se cortará hoy si no renuevas.")
+                d == 1L -> append("$cuenta *vence mañana* ($fecha). Mañana se cortará el acceso a ese correo si no renuevas.")
+                else -> append("$cuenta vence el $fecha (en $d días). Ese día se cortará el acceso a ese correo si no renuevas.")
+            }
+            append("\n¿Deseas renovarla? Envíame la captura del pago. ¡Gracias!")
         }
     }
 
-    fun intent(r: AccountRecord): Intent =
-        Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/${numero(r.clientPhone)}?text=${Uri.encode(mensaje(r))}"))
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    private const val BUSINESS = "com.whatsapp.w4b"
+    private const val NORMAL = "com.whatsapp"
+
+    private fun instalada(ctx: Context, paquete: String) = try {
+        ctx.packageManager.getPackageInfo(paquete, 0); true
+    } catch (_: PackageManager.NameNotFoundException) {
+        false
+    }
+
+    /** WhatsApp Business primero; si no está, WhatsApp normal; si no, el enlace. */
+    fun intent(ctx: Context, r: AccountRecord): Intent {
+        val i = Intent(
+            Intent.ACTION_VIEW,
+            Uri.parse("https://api.whatsapp.com/send?phone=${numero(r.clientPhone)}&text=${Uri.encode(mensaje(r))}"),
+        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        when {
+            instalada(ctx, BUSINESS) -> i.setPackage(BUSINESS)
+            instalada(ctx, NORMAL) -> i.setPackage(NORMAL)
+        }
+        return i
+    }
 
     fun abrir(ctx: Context, r: AccountRecord) {
         try {
-            ctx.startActivity(intent(r))
+            ctx.startActivity(intent(ctx, r))
         } catch (_: ActivityNotFoundException) {
-            Toast.makeText(ctx, "No se encontró WhatsApp", Toast.LENGTH_SHORT).show()
+            Toast.makeText(ctx, "No se encontró WhatsApp Business", Toast.LENGTH_SHORT).show()
         }
     }
 }

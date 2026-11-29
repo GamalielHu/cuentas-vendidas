@@ -15,7 +15,7 @@ import java.time.Duration
 import java.time.LocalDateTime
 import java.util.concurrent.TimeUnit
 
-/** Revisa todas las cuentas: avisa lo que vence mañana (u hoy si no se avisó) y actualiza el estado. */
+/** Revisa todas las cuentas: avisa un día antes y el mismo día de cada vencimiento, y actualiza el estado. */
 class RevisarVencimientosWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
 
     override suspend fun doWork(): Result {
@@ -33,15 +33,29 @@ class RevisarVencimientosWorker(ctx: Context, params: WorkerParameters) : Corout
             val puedeAvisar = Avisos.permitido(ctx)
             for (r in dao.todas()) {
                 var c = r
-                val prov = r.supplierExpiryDate
-                if (puedeAvisar && prov != null && prov - hoy in 0..1 && r.notifiedSupplierFor != prov) {
-                    Avisos.avisar(ctx, r, proveedor = true, dias = prov - hoy)
-                    c = c.copy(notifiedSupplierFor = prov)
+                // Proveedor: un día antes y el mismo día.
+                r.supplierExpiryDate?.let { f ->
+                    val d = f - hoy
+                    if (puedeAvisar && d == 1L && r.notifiedSupplierFor != f) {
+                        Avisos.avisar(ctx, r, proveedor = true, dias = 1)
+                        c = c.copy(notifiedSupplierFor = f)
+                    }
+                    if (puedeAvisar && d == 0L && r.notifiedSupplierToday != f) {
+                        Avisos.avisar(ctx, r, proveedor = true, dias = 0)
+                        c = c.copy(notifiedSupplierToday = f, notifiedSupplierFor = f)
+                    }
                 }
-                val cli = r.clientExpiryDate
-                if (puedeAvisar && cli != null && cli - hoy in 0..1 && r.notifiedClientFor != cli) {
-                    Avisos.avisar(ctx, r, proveedor = false, dias = cli - hoy)
-                    c = c.copy(notifiedClientFor = cli)
+                // Cliente: un día antes y el mismo día.
+                r.clientExpiryDate?.let { f ->
+                    val d = f - hoy
+                    if (puedeAvisar && d == 1L && r.notifiedClientFor != f) {
+                        Avisos.avisar(ctx, r, proveedor = false, dias = 1)
+                        c = c.copy(notifiedClientFor = f)
+                    }
+                    if (puedeAvisar && d == 0L && r.notifiedClientToday != f) {
+                        Avisos.avisar(ctx, r, proveedor = false, dias = 0)
+                        c = c.copy(notifiedClientToday = f, notifiedClientFor = f)
+                    }
                 }
                 c = c.copy(status = Vencimientos.estado(c, hoy).name)
                 if (c != r) dao.guardar(c)

@@ -16,11 +16,37 @@ val Rojo = Color(0xFFC62828)
 val Naranja = Color(0xFFE65100)
 val Verde = Color(0xFF2E7D32)
 val Azul = Color(0xFF1565C0)
+val Gris = Color(0xFF757575)
+val Fondo = Color(0xFFF3F4F8)
+
+fun colorDias(dias: Long?): Color = when {
+    dias == null -> Gris
+    dias <= 0 -> Rojo
+    dias <= 3 -> Naranja
+    else -> Verde
+}
+
+fun textoDias(dias: Long?): String = when {
+    dias == null -> "Sin fecha"
+    dias < -1 -> "Venció hace ${-dias} días"
+    dias == -1L -> "Venció ayer"
+    dias == 0L -> "Vence hoy"
+    dias == 1L -> "Vence mañana"
+    else -> "En $dias días"
+}
 
 @Composable
 fun TemaCuentas(contenido: @Composable () -> Unit) {
     MaterialTheme(
-        colorScheme = lightColorScheme(primary = Rojo, secondary = Azul, tertiary = Verde),
+        colorScheme = lightColorScheme(
+            primary = Rojo,
+            secondary = Azul,
+            tertiary = Verde,
+            background = Fondo,
+            surface = Fondo,
+            secondaryContainer = Color(0xFFFFDAD6),
+            onSecondaryContainer = Color(0xFF410002),
+        ),
         content = contenido,
     )
 }

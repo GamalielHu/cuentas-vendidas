@@ -17,8 +17,10 @@ con dos vencimientos (proveedor/real y cliente), tarjeta usada y avisos 1 día a
 - Excel real de Gamaliel: REGISTRO DE CLIENTES.xlsx (una hoja por servicio, títulos en fila 9: PERFIL, NOMBRE,
   CELULAR, PIN, CORREO, CLAVE, PRECIO, EXPIRACIÓN (cliente, a veces "10/11" sin año), …, PROVEEDOR, PRECIO,
   EXPIRACIÓN (proveedor)) y TARJETAS USADAS.xlsx (sin títulos: B correo, C tarjeta).
-- `workers/RevisarVencimientosWorker`: periódico 24 h (primero a las 9:00) + al abrir/importar/guardar.
-- `notifications/Avisos` (canal `vencimientos`, acción WhatsApp) y `WhatsApp` (8 dígitos 6/7 → +591, 9 dígitos con 9 → +51).
+- `workers/RevisarVencimientosWorker`: periódico 24 h (primero a las 9:00) + al abrir/importar/guardar. Avisa un día
+  antes (`notified*For`) y el mismo día (`notified*Today`, BD v2 con migración 1→2 que también corrige "sheetN").
+- `notifications/Avisos` (canal `vencimientos`, acción WhatsApp) y `WhatsApp` (abre WhatsApp Business `com.whatsapp.w4b`,
+  si no WhatsApp; mensaje con el correo y "venció hoy / vence mañana / se cortará"; 8 dígitos 6/7 → +591, 9 con 9 → +51).
 - `ui/`: `CuentasViewModel` (navegación por `Pantalla`), `ListaScreen`, `EditarScreen`, `ImportarScreen`.
 
 ## Compilar

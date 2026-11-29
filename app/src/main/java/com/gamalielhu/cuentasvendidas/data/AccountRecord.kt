@@ -27,6 +27,9 @@ data class AccountRecord(
     /** Fecha (epochDay) para la que ya se avisó; evita avisos repetidos. */
     val notifiedSupplierFor: Long? = null,
     val notifiedClientFor: Long? = null,
+    /** Fecha para la que ya se avisó el mismo día del vencimiento. */
+    val notifiedSupplierToday: Long? = null,
+    val notifiedClientToday: Long? = null,
 )
 
 enum class Status(val etiqueta: String) {
@@ -35,6 +38,12 @@ enum class Status(val etiqueta: String) {
     EXPIRED("Vencida"),
     RENEWED("Renovada"),
 }
+
+/** "sheet3" no es un servicio: viene de un Excel leído sin nombres de hoja. */
+private val hojaSinNombre = Regex("^sheet\\d+$", RegexOption.IGNORE_CASE)
+
+fun AccountRecord.servicioVisible(): String =
+    serviceName.trim().takeUnless { it.isEmpty() || hojaSinNombre.matches(it) } ?: "Cuenta"
 
 object Vencimientos {
     const val DIAS_POR_VENCER = 3
